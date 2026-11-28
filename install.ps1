@@ -11,6 +11,20 @@ Write-Host "=============================================" -ForegroundColor Dark
 Write-Host "     CommandPrompt-ContextMenu Installer     " -ForegroundColor White
 Write-Host "=============================================" -ForegroundColor DarkCyan
 
+# Choose icon style
+Write-Host "`nChoose icon style for Command Prompt:" -ForegroundColor Yellow
+Write-Host "  [1] Modern Windows Terminal Icon (Recommended)"
+Write-Host "  [2] Classic Command Prompt Icon"
+$iconChoice = Read-Host "Choice [Default: 1]"
+
+$modernIcon = 1
+if ($iconChoice -eq '2') {
+    $modernIcon = 0
+}
+
+# Save selection
+reg add "HKCU\Software\CommandPrompt-ContextMenu" /v "ModernIcon" /t REG_DWORD /d $modernIcon /f | Out-Null
+
 Write-Host "`n1. Installing Certificate..." -ForegroundColor Cyan
 $certPath = Join-Path $ScriptDir "CommandPrompt-ContextMenu.cer"
 Import-Certificate -FilePath $certPath -CertStoreLocation "Cert:\LocalMachine\Root" | Out-Null

@@ -16,4 +16,7 @@ foreach ($cert in $certs) {
 }
 $rootStore.Close()
 
+Write-Host "3. Removing Configuration Keys..." -ForegroundColor Cyan
+reg delete "HKCU\Software\CommandPrompt-ContextMenu" /f 2>$null
+
 Write-Host "`nUninstalled successfully! System reverted." -ForegroundColor Green

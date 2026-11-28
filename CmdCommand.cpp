@@ -13,6 +13,17 @@
 #pragma comment(linker, "/export:DllGetClassObject")
 #pragma comment(linker, "/export:DllCanUnloadNow")
 
+// Store module handle to locate bundled Assets folder inside WindowsApps
+static HMODULE g_hModule = nullptr;
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
+    if (ul_reason_for_call == DLL_PROCESS_ATTACH) {
+        g_hModule = hModule;
+        DisableThreadLibraryCalls(hModule);
+    }
+    return TRUE;
+}
+
 // CLSID: {D3A8E4F1-6B22-4D90-9E11-5A8E893C4177}
 static const CLSID CLSID_CmdCommand = 
     { 0xd3a8e4f1, 0x6b22, 0x4d90, { 0x9e, 0x11, 0x5a, 0x8e, 0x89, 0x3c, 0x41, 0x77 } };
@@ -100,11 +111,10 @@ public:
         return SHStrDupW(L"Command Prompt", ppszName);
     }
 
-    // Dynamically returns either the modern Windows Terminal icon or the classic CMD icon
     IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* ppszIcon) override {
         if (!ppszIcon) return E_POINTER;
 
-        DWORD useModern = 1; // Default to modern icon
+        DWORD useModern = 1;
         HKEY hKey = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\CommandPrompt-ContextMenu", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
             DWORD data = 0;
@@ -115,20 +125,27 @@ public:
             RegCloseKey(hKey);
         }
 
+        // Option 1: Use the bundled Terminal icon PNG inside WindowsApps
         if (useModern == 1) {
-            // 1. Try official Windows Terminal app execution alias
-            WCHAR wtPath[MAX_PATH] = { 0 };
-            if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\wt.exe", wtPath, MAX_PATH)) {
-                if (PathFileExistsW(wtPath)) {
-                    std::wstring full = std::wstring(wtPath) + L",0";
-                    return SHStrDupW(full.c_str(), ppszIcon);
+            WCHAR packageDir[MAX_PATH] = { 0 };
+            if (GetModuleFileNameW(g_hModule, packageDir, MAX_PATH)) {
+                PathRemoveFileSpecW(packageDir);
+                WCHAR iconPath[MAX_PATH] = { 0 };
+                
+                // Try bundled Assets\icon.png first, then Square44x44Logo.png
+                PathCombineW(iconPath, packageDir, L"Assets\\icon.png");
+                if (PathFileExistsW(iconPath)) {
+                    return SHStrDupW(iconPath, ppszIcon);
+                }
+
+                PathCombineW(iconPath, packageDir, L"Assets\\Square44x44Logo.png");
+                if (PathFileExistsW(iconPath)) {
+                    return SHStrDupW(iconPath, ppszIcon);
                 }
             }
-            // 2. Fallback to Windows 11 Fluent console icon in imageres.dll
-            return SHStrDupW(L"C:\\Windows\\System32\\imageres.dll,-5323", ppszIcon);
         }
 
-        // Classic Command Prompt icon
+        // Option 2: Classic Command Prompt icon
         return SHStrDupW(L"C:\\Windows\\System32\\cmd.exe,0", ppszIcon);
     }
 
@@ -150,7 +167,6 @@ public:
             return S_OK;
         }
 
-        // Hide when items (files/folders) are selected
         if (psiItemArray) {
             DWORD count = 0;
             if (SUCCEEDED(psiItemArray->GetCount(&count)) && count > 0) {

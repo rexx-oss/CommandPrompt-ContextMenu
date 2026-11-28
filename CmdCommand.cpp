@@ -8,6 +8,7 @@
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "advapi32.lib")
 
 #pragma comment(linker, "/export:DllGetClassObject")
 #pragma comment(linker, "/export:DllCanUnloadNow")
@@ -26,7 +27,6 @@ public:
         if (m_pSite) { m_pSite->Release(); m_pSite = nullptr; }
     }
 
-    // IUnknown
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         static const QITAB qit[] = {
             QITABENT(CmdCommand, IExplorerCommand),
@@ -43,7 +43,6 @@ public:
         return cRef;
     }
 
-    // IObjectWithSite (Retrieves folder path for empty space clicks)
     IFACEMETHODIMP SetSite(IUnknown* pUnkSite) override {
         if (m_pSite) { m_pSite->Release(); m_pSite = nullptr; }
         if (pUnkSite) {
@@ -58,7 +57,6 @@ public:
         return m_pSite ? m_pSite->QueryInterface(riid, ppv) : E_NOINTERFACE;
     }
 
-    // IObjectWithSelection
     IFACEMETHODIMP SetSelection(IShellItemArray*) override { return S_OK; }
     IFACEMETHODIMP GetSelection(REFIID, void** ppv) override {
         if (!ppv) return E_POINTER;
@@ -66,7 +64,6 @@ public:
         return E_NOINTERFACE;
     }
 
-    // Resolves current folder path from Explorer site
     std::wstring GetCurrentFolderFromSite() {
         if (!m_pSite) return L"";
 
@@ -102,9 +99,39 @@ public:
     IFACEMETHODIMP GetTitle(IShellItemArray*, PWSTR* ppszName) override {
         return SHStrDupW(L"Command Prompt", ppszName);
     }
+
+    // Dynamically returns either the modern Windows Terminal icon or the classic CMD icon
     IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* ppszIcon) override {
+        if (!ppszIcon) return E_POINTER;
+
+        DWORD useModern = 1; // Default to modern icon
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\CommandPrompt-ContextMenu", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+            DWORD data = 0;
+            DWORD size = sizeof(data);
+            if (RegQueryValueExW(hKey, L"ModernIcon", nullptr, nullptr, (LPBYTE)&data, &size) == ERROR_SUCCESS) {
+                useModern = data;
+            }
+            RegCloseKey(hKey);
+        }
+
+        if (useModern == 1) {
+            // 1. Try official Windows Terminal app execution alias
+            WCHAR wtPath[MAX_PATH] = { 0 };
+            if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WindowsApps\\wt.exe", wtPath, MAX_PATH)) {
+                if (PathFileExistsW(wtPath)) {
+                    std::wstring full = std::wstring(wtPath) + L",0";
+                    return SHStrDupW(full.c_str(), ppszIcon);
+                }
+            }
+            // 2. Fallback to Windows 11 Fluent console icon in imageres.dll
+            return SHStrDupW(L"C:\\Windows\\System32\\imageres.dll,-5323", ppszIcon);
+        }
+
+        // Classic Command Prompt icon
         return SHStrDupW(L"C:\\Windows\\System32\\cmd.exe,0", ppszIcon);
     }
+
     IFACEMETHODIMP GetToolTip(IShellItemArray*, PWSTR* ppszInfo) override {
         if (ppszInfo) *ppszInfo = nullptr;
         return E_NOTIMPL;
@@ -118,13 +145,12 @@ public:
     IFACEMETHODIMP GetState(IShellItemArray* psiItemArray, BOOL fOkToBeSlow, EXPCMDSTATE* pCmdState) override {
         if (!pCmdState) return E_POINTER;
 
-        // Hide from classic context menu ("Show more options")
         if (!fOkToBeSlow) {
             *pCmdState = ECS_HIDDEN;
             return S_OK;
         }
 
-        // If files or folders are selected, NEVER show Command Prompt
+        // Hide when items (files/folders) are selected
         if (psiItemArray) {
             DWORD count = 0;
             if (SUCCEEDED(psiItemArray->GetCount(&count)) && count > 0) {
@@ -133,7 +159,6 @@ public:
             }
         }
 
-        // Only show if current background is a valid physical filesystem folder
         std::wstring folder = GetCurrentFolderFromSite();
         if (folder.empty() || !PathFileExistsW(folder.c_str())) {
             *pCmdState = ECS_HIDDEN;

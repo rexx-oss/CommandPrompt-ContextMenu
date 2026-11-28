@@ -27,35 +27,17 @@ jobs:
           Copy-Item CmdCommand.dll appx_staging/
           Copy-Item "$env:SystemRoot\System32\cmd.exe" appx_staging/cmd.exe
 
-          # Load drawing assembly and resolve exact assembly location
           Add-Type -AssemblyName System.Drawing
-          $drawingDll = [System.Drawing.Bitmap].Assembly.Location
 
-          $code = [string]::Join("`n", @(
-              'using System;',
-              'using System.Drawing;',
-              'using System.Runtime.InteropServices;',
-              'public class HighResIcon {',
-              '    [DllImport("user32.dll", CharSet = CharSet.Auto)]',
-              '    public static extern uint PrivateExtractIcons(string f, int idx, int cx, int cy, IntPtr[] ph, int[] id, uint n, uint fl);',
-              '    [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);',
-              '    public static Bitmap Get256(string file) {',
-              '        IntPtr[] ph = new IntPtr[1]; int[] id = new int[1];',
-              '        uint c = PrivateExtractIcons(file, 0, 256, 256, ph, id, 1, 0);',
-              '        if (c > 0 && ph[0] != IntPtr.Zero) {',
-              '            Bitmap b = (Bitmap)Bitmap.FromHicon(ph[0]).Clone();',
-              '            DestroyIcon(ph[0]);',
-              '            return b;',
-              '        }',
-              '        return null;',
-              '    }',
-              '}'
-          ))
-          
-          Add-Type -TypeDefinition $code -ReferencedAssemblies $drawingDll
-          $bmp256 = [HighResIcon]::Get256("$env:SystemRoot\System32\cmd.exe")
+          # Bundle and resize your custom Assets/icon.png
+          $iconFile = "Assets/icon.png"
+          if (Test-Path $iconFile) {
+              Copy-Item $iconFile appx_staging/Assets/icon.png -Force
+              $sourceBmp = [System.Drawing.Bitmap]::FromFile((Resolve-Path $iconFile))
+          } else {
+              $sourceBmp = [System.Drawing.Icon]::ExtractAssociatedIcon("$env:SystemRoot\System32\cmd.exe").ToBitmap()
+          }
 
-          # Downscale with HighQualityBicubic for crisp retina icons
           $sizes = @{
               "appx_staging/Assets/Square150x150Logo.png" = 150
               "appx_staging/Assets/Square44x44Logo.png"   = 44
@@ -68,14 +50,14 @@ jobs:
               $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
               $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
               $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-              $g.DrawImage($bmp256, 0, 0, $dim, $dim)
+              $g.DrawImage($sourceBmp, 0, 0, $dim, $dim)
               $g.Dispose()
               $target.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
               $target.Dispose()
           }
-          $bmp256.Dispose()
+          $sourceBmp.Dispose()
 
-          # 2. Output folder with ONLY the final installation files
+          # 2. Output folder with ONLY final installation files
           New-Item -ItemType Directory -Path dist -Force | Out-Null
 
           # Certificate
@@ -98,7 +80,7 @@ jobs:
           Copy-Item install.ps1 dist/
           Copy-Item uninstall.ps1 dist/
 
-      # Upload the dist folder directly (GitHub zips it once, no zip inside a zip)
+      # Upload the dist folder directly (no zip inside a zip)
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
